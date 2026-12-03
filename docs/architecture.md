@@ -93,6 +93,16 @@
 
 Оборудование, сплиттеры, кроссы и муксы остаются фигурами схемы. На карту отдельными маркерами они не выносятся: координата у них одна, родительского узла. Выгрузка для ETL [GET /api/optical/devices](../../../mobilemap/backend/app/api/routes.py) плагином не используется.
 
+## Слой «Оборудование»
+
+Чекбокс показывает коллекцию, уже посчитанную при синхронизации: [GET /api/maps/{map_id}/optical/active](../../../mobilemap/backend/app/api/routes.py). Плагин не строит граф и не трассирует волокна. Патчкордов в ответе нет, и плагин их не дорисовывает.
+
+`meta.ready == false` — слой ещё не посчитан, на карту ничего из этой коллекции не кладётся. Пока чекбокс включён, тайлы линий, опоры, точки `/features` и трасса волокна скрыты. Выключение возвращает их и не двигает камеру.
+
+Точка — одна на узел. Подпись `properties.title`, клик открывает `properties.clickId`, цвет `properties.style.iconColor`. Линия — кабель, цвет `properties.style.lineColor`. Подпись чёрная, без заливки. Порог берётся из `equipment_label_min_zoom` в `/api/config`: с этого зума текст виден всегда, ниже — тот же `title` по наведению на точку.
+
+Карточка — [GET /api/features/{clickId}](../../../mobilemap/backend/app/api/routes.py): название и список `devices`. Схема по-прежнему [GET /api/features/{id}/optical](../../../mobilemap/backend/app/api/routes.py).
+
 ## Трассировка
 
 Клик по волокну или порту в схеме вызывает [GET /api/optical/fibers/{fiber_id}/trace](../../../mobilemap/backend/app/api/routes.py) с `side` 1 или 2. Разбор графа: [trace_fiber](../../../mobilemap/backend/app/optics/network.py). Геометрия хопов добавляется в [trace_fiber_shapes](../../../mobilemap/backend/app/optics/store.py): линия кабеля из `features`, а если её нет — прямая между узлами и `properties.schematic: true`.
@@ -112,6 +122,7 @@
 | Карточка и флаг схемы | [GET /api/features/{feature_id}](../../../mobilemap/backend/app/api/routes.py) |
 | Схема узла | [GET /api/features/{feature_id}/optical](../../../mobilemap/backend/app/api/routes.py) |
 | Трасса волокна | [GET /api/optical/fibers/{fiber_id}/trace](../../../mobilemap/backend/app/api/routes.py) |
+| Слой «Оборудование», готовый GeoJSON | [GET /api/maps/{map_id}/optical/active](../../../mobilemap/backend/app/api/routes.py) |
 | PNG значка | [GET /api/assets/{asset_id}](../../../mobilemap/backend/app/api/routes.py) |
 | WebP линий, без Basic, браузер ходит сам | [GET /api/maps/{map_id}/tiles/lines/...](../../../mobilemap/backend/app/api/routes.py) |
 

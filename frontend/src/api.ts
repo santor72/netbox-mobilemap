@@ -3,6 +3,8 @@
 export type AppConfig = {
   map_provider?: string;
   point_detail_zoom: number;
+  /** From /api/config. Titles are drawn from this zoom; hover below it. */
+  equipment_label_min_zoom?: number;
   point_detail_zoom_second?: number | null;
   point_icon_size: number;
   point_circle_size: number;
@@ -20,6 +22,9 @@ export type FeatureStyle = {
   iconId?: string | null;
   iconColor?: string;
   iconScale?: number;
+  lineColor?: string;
+  lineWidth?: number;
+  lineOpacity?: number;
 };
 
 export type MapFeature = {
@@ -35,6 +40,9 @@ export type MapFeature = {
     kind?: string;
     title?: string;
     style?: FeatureStyle;
+    /** Node id opened by a click. Equipment points use this instead of `id`. */
+    clickId?: string;
+    showLabel?: boolean;
   };
 };
 
@@ -54,6 +62,8 @@ export type FeatureDetail = {
   number?: number;
   kind?: string;
   optical?: boolean;
+  /** Active equipment on this node. */
+  devices?: string[];
 };
 
 export type Bounds = {
@@ -130,6 +140,8 @@ export const api = {
     const params = new URLSearchParams({ bbox, zoom: String(zoom) });
     return request<FeaturesResponse>(`${PROXY}/features/?${params}`, signal);
   },
+  getActiveEquipment: (signal?: AbortSignal) =>
+    request<FeaturesResponse>(`${PROXY}/optical/active/`, signal),
   getFeature: (featureId: string, signal?: AbortSignal) =>
     request<FeatureDetail>(`${PROXY}/features/${encodeURIComponent(featureId)}/`, signal),
   getOptical: (featureId: string, signal?: AbortSignal) =>

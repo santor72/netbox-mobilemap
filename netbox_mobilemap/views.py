@@ -147,6 +147,14 @@ class ProxyFeaturesView(LoginRequiredMixin, View):
             return _error_response(exc)
 
 
+class ProxyActiveEquipmentView(LoginRequiredMixin, View):
+    def get(self, request: HttpRequest) -> HttpResponse:
+        try:
+            return JsonResponse(_client_from_settings().get_active_equipment())
+        except MobileMapError as exc:
+            return _error_response(exc)
+
+
 class ProxyFeatureDetailView(LoginRequiredMixin, View):
     def get(self, request: HttpRequest, feature_id: str) -> HttpResponse:
         try:

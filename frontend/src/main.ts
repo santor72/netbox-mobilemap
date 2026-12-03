@@ -24,6 +24,14 @@ function showCard(
   const title = escape(detail.title || detail.id);
   const layer = escape(detail.layer_name || "—");
   const desc = escape(detail.description || "");
+  const devices = (detail.devices ?? []).filter(
+    (name): name is string => typeof name === "string" && name.trim() !== "",
+  );
+  const deviceList = devices.length
+    ? `<dt>Устройства</dt><dd><ul class="nmm-card-devices">${devices
+        .map((name) => `<li>${escape(name.trim())}</li>`)
+        .join("")}</ul></dd>`
+    : "";
   cardEl.innerHTML = `
     <div class="nmm-card-head">
       <strong>${title}</strong>
@@ -31,6 +39,7 @@ function showCard(
     </div>
     <dl class="nmm-card-meta">
       <dt>Слой</dt><dd>${layer}</dd>
+      ${deviceList}
       ${desc ? `<dt>Описание</dt><dd>${desc}</dd>` : ""}
     </dl>
     ${
@@ -51,6 +60,9 @@ async function boot(): Promise<void> {
   const thinnedEl = $("nmm-thinned");
   const polesToggle = document.getElementById(
     "nmm-poles-toggle",
+  ) as HTMLInputElement | null;
+  const equipmentToggle = document.getElementById(
+    "nmm-equipment-toggle",
   ) as HTMLInputElement | null;
   const side = $("nmm-side");
   const cardEl = $("nmm-card");
@@ -138,6 +150,16 @@ async function boot(): Promise<void> {
 
   polesToggle?.addEventListener("change", () => {
     map?.setPolesVisible(Boolean(polesToggle.checked));
+  });
+
+  equipmentToggle?.addEventListener("change", () => {
+    const on = Boolean(equipmentToggle.checked);
+    if (polesToggle) polesToggle.disabled = on;
+    if (on) {
+      closeCard();
+      thinnedEl.classList.add("hidden");
+    }
+    void map?.setEquipmentVisible(on);
   });
 }
 

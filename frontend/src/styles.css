@@ -20,6 +20,82 @@
   user-select: none;
 }
 
+.nmm-poles:has(input:disabled) {
+  opacity: 0.55;
+}
+
+.nmm-card-devices {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.nmm-card-devices li {
+  margin: 0.12rem 0;
+}
+
+.nmm-eq-pin__label,
+.nmm-eq-hint {
+  background: none;
+  color: #111;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  padding: 0;
+  border-radius: 0;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: none;
+  text-shadow:
+    0 0 2px #fff,
+    0 0 2px #fff,
+    1px 0 0 #fff,
+    -1px 0 0 #fff,
+    0 1px 0 #fff,
+    0 -1px 0 #fff;
+}
+
+.nmm-eq-hint {
+  position: absolute;
+  left: 10px;
+  top: 0;
+  width: max-content;
+  pointer-events: none;
+}
+
+.nmm-eq-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  height: max-content;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.nmm-eq-pin__dot {
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-sizing: border-box;
+}
+
+.nmm-eq-pin__label {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: 140px;
+}
+
+[class*="ymaps-"][class*="-hint"]:has(.nmm-eq-hint) {
+  background: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  padding: 0 !important;
+}
+
 .nmm-thinned {
   color: var(--tblr-warning, #f59f00);
   font-size: 0.875rem;

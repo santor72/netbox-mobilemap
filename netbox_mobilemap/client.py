@@ -117,6 +117,10 @@ class MobileMapClient:
             params={"bbox": bbox, "zoom": str(zoom)},
         )
 
+    def get_active_equipment(self) -> dict:
+        """Precomputed equipment GeoJSON. The plugin does not build the graph."""
+        return self.get_json(f"api/maps/{self.map_id}/optical/active")
+
     def get_feature(self, feature_id: str) -> dict:
         return self.get_json(f"api/features/{feature_id}")
 

@@ -37,6 +37,7 @@ def test_allowed_config_strips_yandex_key_and_uses_basic():
         f"{API}/api/config",
         json={
             "point_detail_zoom": 16,
+            "equipment_label_min_zoom": 13,
             "yandex_maps_api_key": "SHOULD_NOT_LEAVE",
             "line_render": "raster",
         },
@@ -46,6 +47,7 @@ def test_allowed_config_strips_yandex_key_and_uses_basic():
     data = client.get_config()
     assert "yandex_maps_api_key" not in data
     assert data["point_detail_zoom"] == 16
+    assert data["equipment_label_min_zoom"] == 13
     assert data["line_render"] == "raster"
     assert len(responses.calls) == 1
     auth = responses.calls[0].request.headers.get("Authorization", "")
@@ -71,6 +73,31 @@ def test_features_uses_settings_map_id_not_caller_id():
 
 
 @responses.activate
+@responses.activate
+def test_active_equipment_uses_settings_map_id_and_basic():
+    responses.add(
+        responses.GET,
+        f"{API}/api/maps/{MAP_ID}/optical/active",
+        json={
+            "type": "FeatureCollection",
+            "features": [],
+            "truncated": False,
+            "thinned": False,
+            "meta": {"ready": False},
+        },
+        status=200,
+    )
+    client = make_client()
+    data = client.get_active_equipment()
+    assert data["meta"]["ready"] is False
+    assert len(responses.calls) == 1
+    url = responses.calls[0].request.url
+    assert url.rstrip("/").endswith(f"/api/maps/{MAP_ID}/optical/active")
+    assert "bbox" not in url
+    auth = responses.calls[0].request.headers.get("Authorization", "")
+    assert auth.startswith("Basic ")
+
+
 def test_unknown_path_is_not_reachable_via_client_methods():
     """Whitelist is the client method surface — arbitrary paths are not exposed."""
     client = make_client()

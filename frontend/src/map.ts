@@ -82,8 +82,66 @@ async function iconHrefAtSize(assetId: string, sizePx: number): Promise<string> 
   return pending;
 }
 
+function cssColor(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const color = value.trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : fallback;
+}
+
+function equipmentCaption(title: string | undefined): string {
+  return (title ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** Visible from equipment_label_min_zoom upward. Below that the same text is a hint. */
+function equipmentLabelText(
+  caption: string,
+  zoom: number,
+  minZoom: number | undefined,
+): string {
+  if (!caption || minZoom == null || !Number.isFinite(minZoom) || zoom < minZoom) {
+    return "";
+  }
+  return caption;
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function uniqueObjectId(raw: string, seen: Map<string, number>): string {
+  const n = seen.get(raw) ?? 0;
+  seen.set(raw, n + 1);
+  return n === 0 ? raw : `${raw}#${n}`;
+}
+
+let equipmentLabelLayout: any = null;
+let equipmentHintLayout: any = null;
+
+function getEquipmentLabelLayout(): any {
+  if (!equipmentLabelLayout && window.ymaps?.templateLayoutFactory) {
+    equipmentLabelLayout = window.ymaps.templateLayoutFactory.createClass(
+      '<div class="nmm-eq-pin">' +
+        '<div class="nmm-eq-pin__dot" style="width:$[properties.mmSize]px;height:$[properties.mmSize]px;background:$[properties.mmDot];"></div>' +
+        '{% if properties.mmLabel %}<div class="nmm-eq-pin__label">$[properties.mmLabel]</div>{% endif %}' +
+        "</div>",
+    );
+  }
+  return equipmentLabelLayout;
+}
+
+function getEquipmentHintLayout(): any {
+  if (!equipmentHintLayout && window.ymaps?.templateLayoutFactory) {
+    equipmentHintLayout = window.ymaps.templateLayoutFactory.createClass(
+      '<div class="nmm-eq-hint">$[properties.hintContent]</div>',
+    );
+  }
+  return equipmentHintLayout;
+}
+
 export type MapController = {
   setPolesVisible: (visible: boolean) => void;
+  setEquipmentVisible: (visible: boolean) => Promise<void>;
   setFiberPath: (
     features: Array<{
       type: "Feature";
@@ -125,12 +183,25 @@ export async function createMap(options: {
     clusterize: false,
     syncOverlayInit: false,
   });
+  const eqLinesOm = new window.ymaps.ObjectManager({
+    clusterize: false,
+    syncOverlayInit: false,
+  });
+  const eqPointsOm = new window.ymaps.ObjectManager({
+    clusterize: false,
+    syncOverlayInit: false,
+  });
   map.geoObjects.add(pointsOm);
   map.geoObjects.add(fiberOm);
 
   let networkLayer: any = null;
   let polesLayer: any = null;
   let polesVisible = false;
+  let equipmentOn = false;
+  let equipmentAbort: AbortController | null = null;
+  let equipmentGen = 0;
+  let equipmentFeatures: MapFeature[] | null = null;
+  let equipmentZoom: number | null = null;
   let debounceTimer: number | null = null;
   let abort: AbortController | null = null;
   let generation = 0;
@@ -162,6 +233,7 @@ export async function createMap(options: {
       map.layers.remove(polesLayer);
       polesLayer = null;
     }
+    if (equipmentOn) return;
     const templates = page.tile_templates;
     if (!templates) return;
     const retina = window.devicePixelRatio >= 1.5;
@@ -250,7 +322,144 @@ export async function createMap(options: {
     };
   };
 
+  const collectionOnMap = (child: any) => map.geoObjects.indexOf(child) !== -1;
+
+  const setBaseObjectsVisible = (visible: boolean) => {
+    for (const om of [pointsOm, fiberOm]) {
+      const present = collectionOnMap(om);
+      if (visible && !present) map.geoObjects.add(om);
+      if (!visible && present) map.geoObjects.remove(om);
+    }
+  };
+
+  const equipmentPointOptions = (size: number, label: string, caption: string) => {
+    const hint = Boolean(caption) && !label;
+    const hintLayout = hint ? getEquipmentHintLayout() : null;
+    return {
+      iconLayout: getEquipmentLabelLayout(),
+      iconOffset: [-size / 2, -size / 2],
+      iconShape: {
+        type: "Rectangle",
+        coordinates: [
+          [-size / 2, -size / 2],
+          [size / 2 + (label ? 148 : 0), size / 2],
+        ],
+      },
+      cursor: "pointer",
+      hasBalloon: false,
+      openBalloonOnClick: false,
+      hasHint: hint,
+      openHintOnHover: hint,
+      ...(hintLayout ? { hintLayout } : {}),
+    };
+  };
+
+  const renderEquipmentLines = (features: MapFeature[]) => {
+    const seen = new Map<string, number>();
+    const objects: any[] = [];
+    for (const feature of features) {
+      if (feature.geometry.type !== "LineString") continue;
+      const style = feature.properties.style ?? {};
+      const color = cssColor(style.lineColor, "");
+      if (!color) continue;
+      const raw = feature.geometry.coordinates as number[][];
+      if (!Array.isArray(raw) || raw.length < 2) continue;
+      const coordinates: number[][] = [];
+      let valid = true;
+      for (const pair of raw) {
+        const lon = Number(pair?.[0]);
+        const lat = Number(pair?.[1]);
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+          valid = false;
+          break;
+        }
+        coordinates.push([lat, lon]);
+      }
+      if (!valid || coordinates.length < 2) continue;
+      const width = Math.max(1, finiteNumber(style.lineWidth, 3));
+      const opacity = Math.min(1, Math.max(0, finiteNumber(style.lineOpacity, 0.9)));
+      objects.push({
+        type: "Feature",
+        id: uniqueObjectId(String(feature.id), seen),
+        geometry: { type: "LineString", coordinates },
+        properties: {},
+        options: {
+          strokeColor: color,
+          strokeWidth: width,
+          strokeOpacity: opacity,
+          hasBalloon: false,
+          hasHint: false,
+          cursor: "default",
+        },
+      });
+    }
+    eqLinesOm.removeAll();
+    if (objects.length) eqLinesOm.add(objects);
+  };
+
+  const renderEquipmentPoints = (features: MapFeature[], zoom: number) => {
+    const seen = new Map<string, number>();
+    const objects: any[] = [];
+    for (const feature of features) {
+      if (feature.geometry.type !== "Point") continue;
+      const coords = feature.geometry.coordinates as number[];
+      const lon = Number(coords?.[0]);
+      const lat = Number(coords?.[1]);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      const style = feature.properties.style ?? {};
+      const caption =
+        feature.properties.showLabel === false
+          ? ""
+          : equipmentCaption(feature.properties.title);
+      const label = equipmentLabelText(
+        caption,
+        zoom,
+        config.equipment_label_min_zoom,
+      );
+      const size = pointPixelSize(zoom, config, style, false);
+      const clickId =
+        feature.properties.clickId || feature.properties.id || feature.id;
+      objects.push({
+        type: "Feature",
+        id: uniqueObjectId(String(feature.id), seen),
+        geometry: { type: "Point", coordinates: [lat, lon] },
+        properties: {
+          clickId: String(clickId),
+          hintContent: label ? "" : caption,
+          mmLabel: label,
+          mmDot: cssColor(style.iconColor, "#5c5c5c"),
+          mmSize: size,
+        },
+        options: equipmentPointOptions(size, label, caption),
+      });
+    }
+    eqPointsOm.removeAll();
+    if (!objects.length) return;
+    eqPointsOm.add(objects);
+    for (const obj of objects) {
+      eqPointsOm.objects.setObjectOptions(obj.id, obj.options);
+    }
+  };
+
+  const clearEquipment = () => {
+    equipmentFeatures = null;
+    equipmentZoom = null;
+    eqLinesOm.removeAll();
+    eqPointsOm.removeAll();
+    if (collectionOnMap(eqLinesOm)) map.geoObjects.remove(eqLinesOm);
+    if (collectionOnMap(eqPointsOm)) map.geoObjects.remove(eqPointsOm);
+  };
+
+  const syncEquipmentZoom = () => {
+    if (!equipmentOn || !equipmentFeatures) return;
+    const zoom = getViewport().zoom;
+    if (zoom === equipmentZoom) return;
+    equipmentZoom = zoom;
+    renderEquipmentPoints(equipmentFeatures, zoom);
+  };
+
   const refreshFeatures = async () => {
+    if (equipmentOn) return;
     const vp = getViewport();
     persistView();
     const interactive = pointsInteractiveAtZoom(config, vp.zoom);
@@ -261,7 +470,7 @@ export async function createMap(options: {
     onStatus("Загрузка точек…");
     try {
       const data = await api.getFeatures(bbox, vp.zoom, abort.signal);
-      if (gen !== generation) return;
+      if (gen !== generation || equipmentOn) return;
       const thinned = Boolean(
         data.thinned || data.meta?.points_thinned,
       );
@@ -298,7 +507,7 @@ export async function createMap(options: {
           }
         }),
       );
-      if (gen !== generation) return;
+      if (gen !== generation || equipmentOn) return;
 
       for (const obj of objects) {
         if (!obj.properties.iconId) continue;
@@ -309,6 +518,7 @@ export async function createMap(options: {
       }
 
       pointsOm.removeAll();
+      if (equipmentOn) return;
       if (objects.length) pointsOm.add(objects);
       onStatus("");
     } catch (err) {
@@ -326,8 +536,22 @@ export async function createMap(options: {
     onPointClick(String(featureId));
   });
 
+  eqPointsOm.objects.events.add("click", (e: any) => {
+    const objectId = e.get("objectId");
+    const obj = eqPointsOm.objects.getById(objectId);
+    const clickId = obj?.properties?.clickId;
+    if (!clickId) return;
+    onPointClick(String(clickId));
+  });
+
   map.events.add("actionend", () => {
     if (debounceTimer) window.clearTimeout(debounceTimer);
+    debounceTimer = null;
+    if (equipmentOn) {
+      persistView();
+      syncEquipmentZoom();
+      return;
+    }
     debounceTimer = window.setTimeout(() => {
       void refreshFeatures();
     }, 280);
@@ -374,29 +598,72 @@ export async function createMap(options: {
       }
     }
     if (objects.length) fiberOm.add(objects);
-    if (bounds.length >= 2) {
-      try {
-        map.setBounds(window.ymaps.util.bounds.fromPoints(bounds), {
-          checkZoomRange: true,
-          zoomMargin: 48,
-        });
-      } catch {
-        /* ignore */
-      }
+    if (equipmentOn || bounds.length < 2) return;
+    try {
+      map.setBounds(window.ymaps.util.bounds.fromPoints(bounds), {
+        checkZoomRange: true,
+        zoomMargin: 48,
+      });
+    } catch {
+      /* ignore */
     }
   };
 
   return {
     setPolesVisible(visible: boolean) {
       polesVisible = visible;
+      if (!equipmentOn) applyRasterLayers();
+    },
+    async setEquipmentVisible(visible: boolean) {
+      const gen = ++equipmentGen;
+      equipmentAbort?.abort();
+      equipmentAbort = null;
+      equipmentOn = visible;
+      if (!visible) {
+        clearEquipment();
+        applyRasterLayers();
+        setBaseObjectsVisible(true);
+        void refreshFeatures();
+        return;
+      }
+      abort?.abort();
+      if (debounceTimer) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      setBaseObjectsVisible(false);
       applyRasterLayers();
+      onThinned(false);
+      clearEquipment();
+      if (!collectionOnMap(eqLinesOm)) map.geoObjects.add(eqLinesOm);
+      if (!collectionOnMap(eqPointsOm)) map.geoObjects.add(eqPointsOm);
+      onStatus("Загрузка оборудования…");
+      const controller = new AbortController();
+      equipmentAbort = controller;
+      try {
+        const data = await api.getActiveEquipment(controller.signal);
+        if (gen !== equipmentGen || !equipmentOn) return;
+        if (data.meta?.ready === false) {
+          onStatus("Слой оборудования ещё не посчитан. Запустите синхронизацию.");
+          return;
+        }
+        equipmentFeatures = data.features ?? [];
+        equipmentZoom = getViewport().zoom;
+        renderEquipmentLines(equipmentFeatures);
+        renderEquipmentPoints(equipmentFeatures, equipmentZoom);
+        onStatus(equipmentFeatures.length ? "" : "Нет кабелей между устройствами");
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;
+        if (gen !== equipmentGen || !equipmentOn) return;
+        onStatus(err instanceof Error ? err.message : "Ошибка загрузки оборудования");
+      }
     },
     setFiberPath,
     clearFiberPath(restore) {
       fiberOm.removeAll();
       const target = restore ?? savedBeforeTrace;
       savedBeforeTrace = null;
-      if (target) {
+      if (target && !equipmentOn) {
         const [west, south, east, north] = target.bbox;
         map.setCenter(
           [(south + north) / 2, (west + east) / 2],
@@ -408,6 +675,7 @@ export async function createMap(options: {
     getViewport,
     destroy() {
       abort?.abort();
+      equipmentAbort?.abort();
       if (debounceTimer) window.clearTimeout(debounceTimer);
       map.destroy();
     },
