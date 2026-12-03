@@ -1,0 +1,36 @@
+{% extends 'base/layout.html' %}
+{% load static %}
+
+{% block title %}Оптическая карта{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{% static 'netbox_mobilemap/css/map.css' %}">
+{% endblock %}
+
+{% block content %}
+{{ page_config|json_script:"nmm-page-config" }}
+<div id="nmm-root" class="nmm-root">
+  <div class="nmm-toolbar">
+    <label class="nmm-poles">
+      <input type="checkbox" id="nmm-poles-toggle">
+      Опоры
+    </label>
+    <span id="nmm-thinned" class="nmm-thinned hidden" role="status">
+      Часть точек окна скрыта сеткой — приблизьте карту
+    </span>
+    <span id="nmm-status" class="nmm-status" role="status"></span>
+  </div>
+  <div class="nmm-body">
+    <div id="nmm-map" class="nmm-map" aria-label="Карта оптической сети"></div>
+    <aside id="nmm-side" class="nmm-side hidden" aria-live="polite">
+      <div id="nmm-card" class="nmm-card hidden"></div>
+      <div id="nmm-scheme" class="nmm-scheme hidden"></div>
+      <div id="nmm-trace" class="nmm-trace hidden"></div>
+    </aside>
+  </div>
+</div>
+{% endblock %}
+
+{% block javascript %}
+<script src="{% static 'netbox_mobilemap/js/map.js' %}" defer></script>
+{% endblock %}
