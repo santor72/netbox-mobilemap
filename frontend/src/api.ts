@@ -157,7 +157,7 @@ export const api = {
   getConfig: (signal?: AbortSignal) =>
     request<AppConfig>(`${PROXY}/config/`, signal),
   listMaps: (signal?: AbortSignal) =>
-    request<{ rows: MapRow[] }>(`${PROXY}/maps/`, signal),
+    request<{ rows: MapRow[] } | MapRow[]>(`${PROXY}/maps/`, signal),
   listLayers: (mapId: string, signal?: AbortSignal) =>
     request<{ rows: LayerRow[] }>(
       `${PROXY}/layers/?map_id=${encodeURIComponent(mapId)}`,

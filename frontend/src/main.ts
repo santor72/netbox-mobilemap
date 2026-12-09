@@ -92,8 +92,7 @@ async function boot(): Promise<void> {
   const page = readPageConfig();
   const statusEl = $("nmm-status");
   const thinnedEl = $("nmm-thinned");
-  const mapSelectWrap = $optional("nmm-map-select-wrap");
-  const mapSelect = $optional("nmm-map-select") as HTMLSelectElement | null;
+  const toolbar = $("nmm-root").querySelector(".nmm-toolbar") as HTMLElement | null;
   const equipmentLayerEl = $("nmm-equipment-layer");
   const lineTilesEl = $("nmm-line-tiles");
   const layersListEl = $("nmm-layers-list");
@@ -101,6 +100,31 @@ async function boot(): Promise<void> {
   const cardEl = $("nmm-card");
   const schemeEl = $("nmm-scheme");
   const traceEl = $("nmm-trace");
+
+  const ensureMapSelect = (): {
+    wrap: HTMLElement;
+    select: HTMLSelectElement;
+  } => {
+    let wrap = $optional("nmm-map-select-wrap");
+    let select = $optional("nmm-map-select") as HTMLSelectElement | null;
+    if (!wrap || !select) {
+      wrap = document.createElement("div");
+      wrap.id = "nmm-map-select-wrap";
+      wrap.className = "nmm-control";
+      const label = document.createElement("label");
+      label.htmlFor = "nmm-map-select";
+      label.textContent = "Карта";
+      select = document.createElement("select");
+      select.id = "nmm-map-select";
+      select.className = "form-select form-select-sm";
+      wrap.append(label, select);
+      const anchor = $optional("nmm-layers-panel");
+      if (toolbar && anchor) toolbar.insertBefore(wrap, anchor);
+      else if (toolbar) toolbar.prepend(wrap);
+      else document.body.prepend(wrap);
+    }
+    return { wrap, select };
+  };
 
   if (page.bootstrap_error) {
     statusEl.textContent = page.bootstrap_error;
@@ -127,7 +151,16 @@ async function boot(): Promise<void> {
   let maps: MapRow[] = [];
   let mapsError: string | null = null;
   try {
-    maps = (await api.listMaps()).rows ?? [];
+    const payload = await api.listMaps();
+    const rows = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.rows)
+        ? payload.rows
+        : [];
+    maps = rows.filter(
+      (row): row is MapRow =>
+        !!row && typeof row.id === "string" && row.id.length > 0,
+    );
   } catch (err) {
     mapsError =
       err instanceof ApiError
@@ -161,17 +194,18 @@ async function boot(): Promise<void> {
         ? savedMapId
         : preferred;
 
-  if (maps.length > 1 && mapSelectWrap && mapSelect) {
-    mapSelectWrap.classList.remove("hidden");
-    mapSelect.innerHTML = "";
-    for (const row of maps) {
-      const option = document.createElement("option");
-      option.value = row.id;
-      option.textContent = row.name;
-      if (row.id === initial) option.selected = true;
-      mapSelect.append(option);
-    }
+  const { wrap: mapSelectWrap, select: mapSelect } = ensureMapSelect();
+  mapSelect.innerHTML = "";
+  for (const row of maps) {
+    const option = document.createElement("option");
+    option.value = row.id;
+    option.textContent = row.name || row.id;
+    if (row.id === initial) option.selected = true;
+    mapSelect.append(option);
   }
+  // Always show the control: one map still needs a visible label; many maps need a switcher.
+  mapSelectWrap.classList.remove("hidden");
+  mapSelect.disabled = maps.length <= 1;
 
   let map: MapController | null = null;
   let activeFeatureId: string | null = null;
@@ -396,7 +430,7 @@ async function boot(): Promise<void> {
   });
 
   renderEquipmentToggle();
-  mapSelect?.addEventListener("change", () => {
+  mapSelect.addEventListener("change", () => {
     void selectMap(mapSelect.value).catch((err) => {
       statusEl.textContent =
         err instanceof Error ? err.message : "Не удалось открыть карту";
