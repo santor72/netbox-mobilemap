@@ -10,7 +10,7 @@ else:
         name = "netbox_mobilemap"
         verbose_name = "MobileMap"
         description = "Географическая карта оптической сети из mobilemap"
-        version = "0.1.2"
+        version = "0.1.3"
         base_url = "mobilemap"
         min_version = "4.5.0"
         default_settings: ClassVar = {

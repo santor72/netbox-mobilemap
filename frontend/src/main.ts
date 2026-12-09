@@ -116,7 +116,8 @@ async function boot(): Promise<void> {
       label.textContent = "Карта";
       select = document.createElement("select");
       select.id = "nmm-map-select";
-      select.className = "form-select form-select-sm";
+      // no-ts: NetBox Tom Select otherwise replaces the control and drops async options.
+      select.className = "form-select form-select-sm no-ts";
       wrap.append(label, select);
       const anchor = $optional("nmm-layers-panel");
       if (toolbar && anchor) toolbar.insertBefore(wrap, anchor);
@@ -195,6 +196,17 @@ async function boot(): Promise<void> {
         : preferred;
 
   const { wrap: mapSelectWrap, select: mapSelect } = ensureMapSelect();
+  mapSelect.classList.add("no-ts");
+  // Drop a NetBox Tom Select shell left from an empty select before options arrived.
+  const tom = (mapSelect as HTMLSelectElement & { tomselect?: { destroy: () => void } })
+    .tomselect;
+  if (tom) {
+    try {
+      tom.destroy();
+    } catch {
+      /* ignore */
+    }
+  }
   mapSelect.innerHTML = "";
   for (const row of maps) {
     const option = document.createElement("option");
