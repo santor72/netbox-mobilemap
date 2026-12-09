@@ -27,7 +27,7 @@
 |---|---|
 | `api_url` | Django, запросы с Basic |
 | `tiles_url` | браузер, только versioned WebP |
-| `map_id` | единственная карта этой страницы |
+| `map_id` | карта по умолчанию, если в браузере ещё нет выбора |
 | `username`, `password` | Basic к API |
 | `yandex_maps_api_key` | ключ Яндекса для origin NetBox |
 | `verify_ssl` | проверка TLS на стороне Django |
@@ -46,11 +46,15 @@
 - слой `network` и слой `poles` через `ymaps.Layer`;
 - `projection: ymaps.projection.sphericalMercator` и `tileTransparent: true`, иначе тайлы EPSG:3857 смещаются по широте (комментарий в `applyRasterLayers`);
 - шаблон URL как [lineTileTemplate](../../../mobilemap/frontend/src/map/yandex21.ts): `/api/maps/{mapId}/tiles/lines/{layer}/{version}/%z/%x/%y.webp`, при `devicePixelRatio >= 1.5` суффикс `@2x`;
-- `poles` выключены, пока пользователь их не включит.
+- «Сеть (линии)» включена, «Линии столбов» выключены, пока пользователь их не включит. Оба состояния помнятся отдельно для каждой карты.
 
-Версию берёт Django из [GET /api/maps/{map_id}/tiles/meta](../../../mobilemap/backend/app/api/routes.py) (`lines_tile_version`, `z_min`, `z_max`) и кладёт готовый шаблон в страницу. После `--tiles-only` новая версия подхватывается при следующей загрузке страницы.
+Список карт — [GET /api/maps](../../../mobilemap/backend/app/api/routes.py). Если карт больше одной, в тулбаре селект. Выбор и набор слоёв пишутся в `localStorage` этой страницы. `map_id` из настроек используется только когда сохранённого выбора нет.
 
-Стартовый вид — [GET /api/maps/{map_id}/bounds](../../../mobilemap/backend/app/api/routes.py). Дальше `bbox` и zoom хранятся в `localStorage` этой страницы. Геолокация не используется.
+Панель «Слои» повторяет полевую карту: чекбокс «Оборудование», тайлы линий, затем GIS-слои из [GET /api/maps/{map_id}/layers](../../../mobilemap/backend/app/api/routes.py). По умолчанию выключены слои, чьи имена есть в `line_tile_poles_layer_names`. Пока включено «Оборудование», остальные чекбоксы заблокированы и тайлы линий скрыты.
+
+Версию тайлов Django читает из [GET /api/maps/{map_id}/tiles/meta](../../../mobilemap/backend/app/api/routes.py) в момент выбора карты и отдаёт браузеру готовые шаблоны URL, `z_min` и `z_max`. Сырой meta наружу не копируется. После `--tiles-only` новая версия подхватывается при следующем выборе карты.
+
+Стартовый вид — сохранённый viewport этой карты, иначе [GET /api/maps/{map_id}/bounds](../../../mobilemap/backend/app/api/routes.py). Геолокация не используется.
 
 Линии из ответа `/features` на карту не попадают. В режиме `LINE_RENDER=raster` сервер и так отдаёт линии пустым списком ([docs/line-tiles.md](../../../mobilemap/docs/line-tiles.md)). Плагин всегда рисует линии тайлами.
 
@@ -58,7 +62,7 @@
 
 Набор точек и кликабельность определяет mobilemap. Плагин передаёт текущие `bbox` и `zoom` и рисует то, что вернулось.
 
-Запрос: [GET /api/maps/{map_id}/features](../../../mobilemap/backend/app/api/routes.py) с `bbox=west,south,east,north` и `zoom`. Отбор на сервере:
+Запрос: [GET /api/maps/{map_id}/features](../../../mobilemap/backend/app/api/routes.py) с `bbox=west,south,east,north`, `zoom` и, если включены не все GIS-слои, `layers` — список id через запятую. Все слои включены — параметр не передаётся, как в полевом клиенте. Ни один слой не включён — точки не запрашиваются. Отбор на сервере:
 
 1. allowlist значков по zoom — [Settings.point_overview_allowlist](../../../mobilemap/backend/app/config.py);
 2. сетка `GIS_MAX_POINT_COUNT`, пока zoom не выше `GIS_POINT_FIXED_SIZE_MAX_ZOOM` — [process_feature_collection](../../../mobilemap/backend/app/data/processing.py);
@@ -116,9 +120,11 @@
 | Назначение | Источник |
 |---|---|
 | Пороги точек, размеры значков, режим линий, диапазон zoom тайлов | [GET /api/config](../../../mobilemap/backend/app/api/routes.py) |
+| Список карт | [GET /api/maps](../../../mobilemap/backend/app/api/routes.py) |
+| GIS-слои выбранной карты | [GET /api/maps/{map_id}/layers](../../../mobilemap/backend/app/api/routes.py) |
 | Стартовые границы | [GET /api/maps/{map_id}/bounds](../../../mobilemap/backend/app/api/routes.py) |
-| Версия тайлов | [GET /api/maps/{map_id}/tiles/meta](../../../mobilemap/backend/app/api/routes.py) |
-| Точки окна | [GET /api/maps/{map_id}/features](../../../mobilemap/backend/app/api/routes.py) |
+| Версия тайлов (браузеру уходят только шаблоны URL) | [GET /api/maps/{map_id}/tiles/meta](../../../mobilemap/backend/app/api/routes.py) |
+| Точки окна, опционально `layers` | [GET /api/maps/{map_id}/features](../../../mobilemap/backend/app/api/routes.py) |
 | Карточка и флаг схемы | [GET /api/features/{feature_id}](../../../mobilemap/backend/app/api/routes.py) |
 | Схема узла | [GET /api/features/{feature_id}/optical](../../../mobilemap/backend/app/api/routes.py) |
 | Трасса волокна | [GET /api/optical/fibers/{fiber_id}/trace](../../../mobilemap/backend/app/api/routes.py) |
@@ -126,7 +132,7 @@
 | PNG значка | [GET /api/assets/{asset_id}](../../../mobilemap/backend/app/api/routes.py) |
 | WebP линий, без Basic, браузер ходит сам | [GET /api/maps/{map_id}/tiles/lines/...](../../../mobilemap/backend/app/api/routes.py) |
 
-`map_id` в прокси подставляется из настройки плагина, а не из query браузера.
+`map_id` в прокси берётся из query браузера и должен быть UUID. Иной идентификатор отклоняется до запроса в mobilemap. Настройка `map_id` этот query не подменяет.
 
 ## Вне этой версии
 

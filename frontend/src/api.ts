@@ -14,8 +14,36 @@ export type AppConfig = {
   point_overview_icons_second?: string[];
   max_point_count?: number;
   line_render?: "vector" | "raster";
+  /** GIS layer names drawn into the poles overlay and unchecked until enabled. */
+  line_tile_poles_layer_names?: string[];
   tile_z_min?: number;
   tile_z_max?: number;
+};
+
+export type MapRow = {
+  id: string;
+  name: string;
+};
+
+export type LayerRow = {
+  id: string;
+  name: string;
+  position: number;
+  count: number;
+  version: number;
+};
+
+export type TileTemplates = {
+  network: string;
+  network_2x: string;
+  poles: string;
+  poles_2x: string;
+};
+
+export type TilesPayload = {
+  tile_templates: TileTemplates | null;
+  tile_z_min: number | null;
+  tile_z_max: number | null;
 };
 
 export type FeatureStyle = {
@@ -74,17 +102,9 @@ export type Bounds = {
 };
 
 export type PageConfig = {
+  /** Preferred map when the browser has no saved choice. May be empty. */
   map_id: string;
   yandex_maps_api_key: string;
-  tile_templates: {
-    network: string;
-    network_2x: string;
-    poles: string;
-    poles_2x: string;
-  } | null;
-  tile_z_min: number | null;
-  tile_z_max: number | null;
-  bounds: Bounds | null;
   bootstrap_error: string | null;
 };
 
@@ -136,12 +156,37 @@ export function readPageConfig(): PageConfig {
 export const api = {
   getConfig: (signal?: AbortSignal) =>
     request<AppConfig>(`${PROXY}/config/`, signal),
-  getFeatures: (bbox: string, zoom: number, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ bbox, zoom: String(zoom) });
+  listMaps: (signal?: AbortSignal) =>
+    request<{ rows: MapRow[] }>(`${PROXY}/maps/`, signal),
+  listLayers: (mapId: string, signal?: AbortSignal) =>
+    request<{ rows: LayerRow[] }>(
+      `${PROXY}/layers/?map_id=${encodeURIComponent(mapId)}`,
+      signal,
+    ),
+  getBounds: (mapId: string, signal?: AbortSignal) =>
+    request<Bounds>(`${PROXY}/bounds/?map_id=${encodeURIComponent(mapId)}`, signal),
+  getTiles: (mapId: string, signal?: AbortSignal) =>
+    request<TilesPayload>(`${PROXY}/tiles/?map_id=${encodeURIComponent(mapId)}`, signal),
+  getFeatures: (
+    mapId: string,
+    bbox: string,
+    zoom: number,
+    layers: string[] | null,
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({
+      map_id: mapId,
+      bbox,
+      zoom: String(zoom),
+    });
+    if (layers && layers.length) params.set("layers", layers.join(","));
     return request<FeaturesResponse>(`${PROXY}/features/?${params}`, signal);
   },
-  getActiveEquipment: (signal?: AbortSignal) =>
-    request<FeaturesResponse>(`${PROXY}/optical/active/`, signal),
+  getActiveEquipment: (mapId: string, signal?: AbortSignal) =>
+    request<FeaturesResponse>(
+      `${PROXY}/optical/active/?map_id=${encodeURIComponent(mapId)}`,
+      signal,
+    ),
   getFeature: (featureId: string, signal?: AbortSignal) =>
     request<FeatureDetail>(`${PROXY}/features/${encodeURIComponent(featureId)}/`, signal),
   getOptical: (featureId: string, signal?: AbortSignal) =>

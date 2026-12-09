@@ -12,16 +12,59 @@
   gap: 0.75rem 1.25rem;
 }
 
-.nmm-poles {
+.nmm-control {
+  background: var(--tblr-bg-surface, #fff);
+  border: 1px solid var(--tblr-border-color, #dadfe5);
+  border-radius: 6px;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.875rem;
+}
+
+.nmm-control label {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  margin: 0 0.35rem 0 0;
+}
+
+.nmm-control select {
+  max-width: 16rem;
+  display: inline-block;
+  width: auto;
+}
+
+.nmm-control summary {
+  cursor: pointer;
+}
+
+.nmm-layers {
+  display: grid;
+  gap: 0.3rem;
+  max-height: 40vh;
+  overflow: auto;
+  min-width: 14rem;
+  padding-top: 0.4rem;
+}
+
+.nmm-layers + .nmm-layers {
+  border-top: 1px solid var(--tblr-border-color, #dadfe5);
+  margin-top: 0.35rem;
+}
+
+.nmm-layers label {
+  display: flex;
   margin: 0;
   user-select: none;
 }
 
-.nmm-poles:has(input:disabled) {
+.nmm-layers label:has(input:disabled) {
   opacity: 0.55;
+}
+
+.nmm-line-tiles-hint {
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+  color: var(--tblr-secondary, #6c757d);
 }
 
 .nmm-card-devices {

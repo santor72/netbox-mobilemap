@@ -11,14 +11,16 @@
 {{ page_config|json_script:"nmm-page-config" }}
 <div id="nmm-root" class="nmm-root">
   <div class="nmm-toolbar">
-    <label class="nmm-poles">
-      <input type="checkbox" id="nmm-equipment-toggle">
-      Оборудование
-    </label>
-    <label class="nmm-poles">
-      <input type="checkbox" id="nmm-poles-toggle">
-      Опоры
-    </label>
+    <div id="nmm-map-select-wrap" class="nmm-control hidden">
+      <label for="nmm-map-select">Карта</label>
+      <select id="nmm-map-select" class="form-select form-select-sm"></select>
+    </div>
+    <details id="nmm-layers-panel" class="nmm-control">
+      <summary>Слои</summary>
+      <div id="nmm-equipment-layer" class="nmm-layers"></div>
+      <div id="nmm-line-tiles" class="nmm-layers"></div>
+      <div id="nmm-layers-list" class="nmm-layers"></div>
+    </details>
     <span id="nmm-thinned" class="nmm-thinned hidden" role="status">
       Часть точек окна скрыта сеткой — приблизьте карту
     </span>

@@ -3,22 +3,20 @@ import {
   pointPixelSize,
   pointsInteractiveAtZoom,
   type AppConfig,
+  type Bounds,
   type MapFeature,
   type PageConfig,
+  type TileTemplates,
 } from "./api";
+import { saveViewport, type Viewport } from "./storage";
+
+export type { Viewport };
 
 declare global {
   interface Window {
     ymaps: any;
   }
 }
-
-export type Viewport = {
-  bbox: [number, number, number, number];
-  zoom: number;
-};
-
-const VIEW_KEY = "netbox_mobilemap.viewport";
 
 function loadYmaps(apiKey: string): Promise<void> {
   if (window.ymaps) return window.ymaps.ready();
@@ -139,8 +137,21 @@ function getEquipmentHintLayout(): any {
   return equipmentHintLayout;
 }
 
+export type MapContext = {
+  mapId: string;
+  templates: TileTemplates | null;
+  networkVisible: boolean;
+  polesVisible: boolean;
+  /** null = every GIS layer. Empty array draws no points. */
+  layerIds: string[] | null;
+  viewport: Viewport | null;
+  bounds: Bounds | null;
+};
+
 export type MapController = {
-  setPolesVisible: (visible: boolean) => void;
+  applyContext: (context: MapContext) => Promise<void>;
+  setLineTiles: (visible: { network: boolean; poles: boolean }) => void;
+  setLayerFilter: (layerIds: string[] | null) => void;
   setEquipmentVisible: (visible: boolean) => Promise<void>;
   setFiberPath: (
     features: Array<{
@@ -196,7 +207,12 @@ export async function createMap(options: {
 
   let networkLayer: any = null;
   let polesLayer: any = null;
+  let currentMapId: string | null = null;
+  let tileTemplates: TileTemplates | null = null;
+  let networkVisible = true;
   let polesVisible = false;
+  let layerIds: string[] | null = null;
+  let suppressRefresh = false;
   let equipmentOn = false;
   let equipmentAbort: AbortController | null = null;
   let equipmentGen = 0;
@@ -217,8 +233,9 @@ export async function createMap(options: {
   };
 
   const persistView = () => {
+    if (!currentMapId) return;
     try {
-      localStorage.setItem(VIEW_KEY, JSON.stringify(getViewport()));
+      saveViewport(currentMapId, getViewport());
     } catch {
       /* ignore */
     }
@@ -234,18 +251,21 @@ export async function createMap(options: {
       polesLayer = null;
     }
     if (equipmentOn) return;
-    const templates = page.tile_templates;
+    if (config.line_render === "vector") return;
+    const templates = tileTemplates;
     if (!templates) return;
     const retina = window.devicePixelRatio >= 1.5;
     const layerOpts = {
       tileTransparent: true,
       projection: window.ymaps.projection.sphericalMercator,
     };
-    networkLayer = new window.ymaps.Layer(
-      retina ? templates.network_2x : templates.network,
-      layerOpts,
-    );
-    map.layers.add(networkLayer);
+    if (networkVisible) {
+      networkLayer = new window.ymaps.Layer(
+        retina ? templates.network_2x : templates.network,
+        layerOpts,
+      );
+      map.layers.add(networkLayer);
+    }
     if (polesVisible) {
       polesLayer = new window.ymaps.Layer(
         retina ? templates.poles_2x : templates.poles,
@@ -254,42 +274,29 @@ export async function createMap(options: {
       map.layers.add(polesLayer);
     }
   };
-  applyRasterLayers();
 
-  const restoreOrBounds = () => {
-    let restored: Viewport | null = null;
-    try {
-      const raw = localStorage.getItem(VIEW_KEY);
-      if (raw) restored = JSON.parse(raw) as Viewport;
-    } catch {
-      restored = null;
-    }
-    if (
-      restored &&
-      Array.isArray(restored.bbox) &&
-      restored.bbox.length === 4 &&
-      Number.isFinite(restored.zoom)
-    ) {
-      const [west, south, east, north] = restored.bbox;
+  const moveTo = (viewport: Viewport | null, bounds: Bounds | null) => {
+    suppressRefresh = true;
+    if (viewport) {
+      const [west, south, east, north] = viewport.bbox;
       map.setCenter(
         [(south + north) / 2, (west + east) / 2],
-        restored.zoom,
+        viewport.zoom,
         { duration: 0 },
       );
-      return;
-    }
-    if (page.bounds) {
-      const { xmin, ymin, xmax, ymax } = page.bounds;
+    } else if (bounds) {
       map.setBounds(
         [
-          [ymin, xmin],
-          [ymax, xmax],
+          [bounds.ymin, bounds.xmin],
+          [bounds.ymax, bounds.xmax],
         ],
         { checkZoomRange: true, duration: 0 },
       );
     }
+    window.setTimeout(() => {
+      suppressRefresh = false;
+    }, 400);
   };
-  restoreOrBounds();
 
   const featureToObject = (feature: MapFeature, interactive: boolean, size: number) => {
     const style = feature.properties.style ?? {};
@@ -459,9 +466,17 @@ export async function createMap(options: {
   };
 
   const refreshFeatures = async () => {
-    if (equipmentOn) return;
+    if (equipmentOn || !currentMapId) return;
     const vp = getViewport();
     persistView();
+    if (layerIds && layerIds.length === 0) {
+      abort?.abort();
+      generation += 1;
+      pointsOm.removeAll();
+      onThinned(false);
+      onStatus("");
+      return;
+    }
     const interactive = pointsInteractiveAtZoom(config, vp.zoom);
     const bbox = vp.bbox.join(",");
     abort?.abort();
@@ -469,7 +484,13 @@ export async function createMap(options: {
     const gen = ++generation;
     onStatus("Загрузка точек…");
     try {
-      const data = await api.getFeatures(bbox, vp.zoom, abort.signal);
+      const data = await api.getFeatures(
+        currentMapId,
+        bbox,
+        vp.zoom,
+        layerIds,
+        abort.signal,
+      );
       if (gen !== generation || equipmentOn) return;
       const thinned = Boolean(
         data.thinned || data.meta?.points_thinned,
@@ -547,6 +568,10 @@ export async function createMap(options: {
   map.events.add("actionend", () => {
     if (debounceTimer) window.clearTimeout(debounceTimer);
     debounceTimer = null;
+    if (suppressRefresh) {
+      persistView();
+      return;
+    }
     if (equipmentOn) {
       persistView();
       syncEquipmentZoom();
@@ -556,8 +581,6 @@ export async function createMap(options: {
       void refreshFeatures();
     }, 280);
   });
-
-  void refreshFeatures();
 
   const setFiberPath: MapController["setFiberPath"] = (features) => {
     fiberOm.removeAll();
@@ -609,12 +632,7 @@ export async function createMap(options: {
     }
   };
 
-  return {
-    setPolesVisible(visible: boolean) {
-      polesVisible = visible;
-      if (!equipmentOn) applyRasterLayers();
-    },
-    async setEquipmentVisible(visible: boolean) {
+  const setEquipmentVisible = async (visible: boolean) => {
       const gen = ++equipmentGen;
       equipmentAbort?.abort();
       equipmentAbort = null;
@@ -641,7 +659,12 @@ export async function createMap(options: {
       const controller = new AbortController();
       equipmentAbort = controller;
       try {
-        const data = await api.getActiveEquipment(controller.signal);
+        const mapId = currentMapId;
+        if (!mapId) {
+          onStatus("Карта не выбрана");
+          return;
+        }
+        const data = await api.getActiveEquipment(mapId, controller.signal);
         if (gen !== equipmentGen || !equipmentOn) return;
         if (data.meta?.ready === false) {
           onStatus("Слой оборудования ещё не посчитан. Запустите синхронизацию.");
@@ -657,7 +680,33 @@ export async function createMap(options: {
         if (gen !== equipmentGen || !equipmentOn) return;
         onStatus(err instanceof Error ? err.message : "Ошибка загрузки оборудования");
       }
+  };
+
+  return {
+    async applyContext(context: MapContext) {
+      currentMapId = context.mapId;
+      tileTemplates = context.templates;
+      networkVisible = context.networkVisible;
+      polesVisible = context.polesVisible;
+      layerIds = context.layerIds;
+      applyRasterLayers();
+      moveTo(context.viewport, context.bounds);
+      if (equipmentOn) {
+        await setEquipmentVisible(true);
+        return;
+      }
+      await refreshFeatures();
     },
+    setLineTiles(visible: { network: boolean; poles: boolean }) {
+      networkVisible = visible.network;
+      polesVisible = visible.poles;
+      if (!equipmentOn) applyRasterLayers();
+    },
+    setLayerFilter(next: string[] | null) {
+      layerIds = next;
+      if (!equipmentOn) void refreshFeatures();
+    },
+    setEquipmentVisible,
     setFiberPath,
     clearFiberPath(restore) {
       fiberOm.removeAll();

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -10,7 +9,12 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views import View
 
-from netbox_mobilemap.client import MobileMapClient, MobileMapError, line_tile_templates
+from netbox_mobilemap.client import (
+    MobileMapClient,
+    MobileMapError,
+    line_tile_templates,
+    parse_uuid,
+)
 from netbox_mobilemap.settings import get_plugin_settings
 
 
@@ -20,9 +24,22 @@ def _client_from_settings() -> MobileMapClient:
         api_url=str(cfg.get("api_url") or ""),
         username=str(cfg.get("username") or ""),
         password=str(cfg.get("password") or ""),
-        map_id=str(cfg.get("map_id") or ""),
         verify_ssl=bool(cfg.get("verify_ssl", True)),
     )
+
+
+def _map_id_or_error(request: HttpRequest) -> tuple[str | None, HttpResponse | None]:
+    try:
+        return (
+            parse_uuid(
+                request.GET.get("map_id") or "",
+                code="BAD_MAP_ID",
+                error="map_id must be a UUID",
+            ),
+            None,
+        )
+    except MobileMapError as exc:
+        return None, _error_response(exc)
 
 
 def _error_response(exc: MobileMapError) -> HttpResponse:
@@ -53,47 +70,28 @@ def _misconfigured(message: str) -> JsonResponse:
 
 
 class MapPageView(LoginRequiredMixin, View):
-    """Single map page. Available to any authenticated NetBox user."""
+    """Map page. Available to any authenticated NetBox user.
+
+    ``map_id`` in settings is only the preferred map when the browser has no
+    saved choice. The list itself comes from mobilemap.
+    """
 
     def get(self, request: HttpRequest) -> HttpResponse:
         cfg = get_plugin_settings()
         api_url = str(cfg.get("api_url") or "").strip()
-        tiles_url = str(cfg.get("tiles_url") or "").strip()
         map_id = str(cfg.get("map_id") or "").strip()
         yandex_key = str(cfg.get("yandex_maps_api_key") or "").strip()
 
         page: dict[str, Any] = {
             "map_id": map_id,
             "yandex_maps_api_key": yandex_key,
-            "tile_templates": None,
-            "tile_z_min": None,
-            "tile_z_max": None,
-            "bounds": None,
             "bootstrap_error": None,
         }
 
-        if not api_url or not map_id:
-            page["bootstrap_error"] = "Задайте api_url и map_id в PLUGINS_CONFIG['netbox_mobilemap']."
-        else:
-            client = _client_from_settings()
-            try:
-                meta = client.get_tiles_meta()
-                version = meta.get("lines_tile_version")
-                page["tile_z_min"] = meta.get("z_min")
-                page["tile_z_max"] = meta.get("z_max")
-                if version and tiles_url:
-                    page["tile_templates"] = line_tile_templates(
-                        tiles_url, map_id, str(version)
-                    )
-                page["bounds"] = client.get_bounds()
-            except MobileMapError as exc:
-                detail = exc.body
-                if isinstance(detail, dict):
-                    page["bootstrap_error"] = json.dumps(detail, ensure_ascii=False)
-                else:
-                    page["bootstrap_error"] = f"mobilemap HTTP {exc.status_code}"
-            except Exception as exc:  # noqa: BLE001 — surface config/network to the page
-                page["bootstrap_error"] = str(exc)
+        if not api_url:
+            page["bootstrap_error"] = (
+                "Задайте api_url в PLUGINS_CONFIG['netbox_mobilemap']."
+            )
 
         return render(
             request,
@@ -113,19 +111,70 @@ class ProxyConfigView(LoginRequiredMixin, View):
             return _error_response(exc)
 
 
-class ProxyBoundsView(LoginRequiredMixin, View):
+class ProxyMapsView(LoginRequiredMixin, View):
     def get(self, request: HttpRequest) -> HttpResponse:
         cfg = get_plugin_settings()
-        if not str(cfg.get("map_id") or "").strip():
-            return _misconfigured("map_id is empty")
+        if not str(cfg.get("api_url") or "").strip():
+            return _misconfigured("api_url is empty")
         try:
-            return JsonResponse(_client_from_settings().get_bounds())
+            return JsonResponse(_client_from_settings().list_maps())
         except MobileMapError as exc:
             return _error_response(exc)
 
 
+class ProxyLayersView(LoginRequiredMixin, View):
+    def get(self, request: HttpRequest) -> HttpResponse:
+        map_id, error = _map_id_or_error(request)
+        if error is not None:
+            return error
+        try:
+            return JsonResponse(_client_from_settings().list_layers(map_id or ""))
+        except MobileMapError as exc:
+            return _error_response(exc)
+
+
+class ProxyBoundsView(LoginRequiredMixin, View):
+    def get(self, request: HttpRequest) -> HttpResponse:
+        map_id, error = _map_id_or_error(request)
+        if error is not None:
+            return error
+        try:
+            return JsonResponse(_client_from_settings().get_bounds(map_id or ""))
+        except MobileMapError as exc:
+            return _error_response(exc)
+
+
+class ProxyTilesView(LoginRequiredMixin, View):
+    """Tile URL templates for one map. Raw tiles/meta is not forwarded."""
+
+    def get(self, request: HttpRequest) -> HttpResponse:
+        map_id, error = _map_id_or_error(request)
+        if error is not None:
+            return error
+        cfg = get_plugin_settings()
+        tiles_url = str(cfg.get("tiles_url") or "").strip()
+        try:
+            meta = _client_from_settings().get_tiles_meta(map_id or "")
+        except MobileMapError as exc:
+            return _error_response(exc)
+        version = meta.get("lines_tile_version") if isinstance(meta, dict) else None
+        templates = None
+        if version and tiles_url:
+            templates = line_tile_templates(tiles_url, map_id or "", str(version))
+        return JsonResponse(
+            {
+                "tile_templates": templates,
+                "tile_z_min": meta.get("z_min") if isinstance(meta, dict) else None,
+                "tile_z_max": meta.get("z_max") if isinstance(meta, dict) else None,
+            }
+        )
+
+
 class ProxyFeaturesView(LoginRequiredMixin, View):
     def get(self, request: HttpRequest) -> HttpResponse:
+        map_id, error = _map_id_or_error(request)
+        if error is not None:
+            return error
         bbox = request.GET.get("bbox")
         zoom = request.GET.get("zoom")
         if not bbox or zoom is None:
@@ -138,10 +187,14 @@ class ProxyFeaturesView(LoginRequiredMixin, View):
                 },
                 status=400,
             )
-        # Browser map_id is ignored; settings map_id is used by the client.
         try:
             return JsonResponse(
-                _client_from_settings().get_features(bbox, zoom)
+                _client_from_settings().get_features(
+                    map_id or "",
+                    bbox,
+                    zoom,
+                    layers=request.GET.get("layers"),
+                )
             )
         except MobileMapError as exc:
             return _error_response(exc)
@@ -149,8 +202,13 @@ class ProxyFeaturesView(LoginRequiredMixin, View):
 
 class ProxyActiveEquipmentView(LoginRequiredMixin, View):
     def get(self, request: HttpRequest) -> HttpResponse:
+        map_id, error = _map_id_or_error(request)
+        if error is not None:
+            return error
         try:
-            return JsonResponse(_client_from_settings().get_active_equipment())
+            return JsonResponse(
+                _client_from_settings().get_active_equipment(map_id or "")
+            )
         except MobileMapError as exc:
             return _error_response(exc)
 

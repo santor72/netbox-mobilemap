@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin
 
 import requests
+
+# Map and layer ids are UUIDs. Anything else must not be interpolated into a path.
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 
 
 class MobileMapError(Exception):
@@ -22,12 +29,21 @@ class MobileMapError(Exception):
         super().__init__(f"mobilemap HTTP {status_code}")
 
 
+def parse_uuid(value: str, *, code: str, error: str) -> str:
+    cleaned = (value or "").strip()
+    if not _UUID_RE.fullmatch(cleaned):
+        raise MobileMapError(
+            400,
+            body={"detail": {"code": code, "error": error}},
+        )
+    return cleaned
+
+
 @dataclass(frozen=True)
 class MobileMapClient:
     api_url: str
     username: str
     password: str
-    map_id: str
     verify_ssl: bool = True
     timeout: float = 30.0
 
@@ -105,21 +121,49 @@ class MobileMapClient:
             data.pop("yandex_maps_api_key", None)
         return data
 
-    def get_bounds(self) -> dict:
-        return self.get_json(f"api/maps/{self.map_id}/bounds")
+    def list_maps(self) -> dict:
+        return self.get_json("api/maps")
 
-    def get_tiles_meta(self) -> dict:
-        return self.get_json(f"api/maps/{self.map_id}/tiles/meta")
-
-    def get_features(self, bbox: str, zoom: str | int) -> dict:
-        return self.get_json(
-            f"api/maps/{self.map_id}/features",
-            params={"bbox": bbox, "zoom": str(zoom)},
+    def list_layers(self, map_id: str) -> dict:
+        map_id = parse_uuid(
+            map_id, code="BAD_MAP_ID", error="map_id must be a UUID"
         )
+        return self.get_json(f"api/maps/{map_id}/layers")
 
-    def get_active_equipment(self) -> dict:
+    def get_bounds(self, map_id: str) -> dict:
+        map_id = parse_uuid(
+            map_id, code="BAD_MAP_ID", error="map_id must be a UUID"
+        )
+        return self.get_json(f"api/maps/{map_id}/bounds")
+
+    def get_tiles_meta(self, map_id: str) -> dict:
+        map_id = parse_uuid(
+            map_id, code="BAD_MAP_ID", error="map_id must be a UUID"
+        )
+        return self.get_json(f"api/maps/{map_id}/tiles/meta")
+
+    def get_features(
+        self,
+        map_id: str,
+        bbox: str,
+        zoom: str | int,
+        layers: str | None = None,
+    ) -> dict:
+        map_id = parse_uuid(
+            map_id, code="BAD_MAP_ID", error="map_id must be a UUID"
+        )
+        params: dict[str, Any] = {"bbox": bbox, "zoom": str(zoom)}
+        layer_ids = _parse_layer_ids(layers)
+        if layer_ids:
+            params["layers"] = ",".join(layer_ids)
+        return self.get_json(f"api/maps/{map_id}/features", params=params)
+
+    def get_active_equipment(self, map_id: str) -> dict:
         """Precomputed equipment GeoJSON. The plugin does not build the graph."""
-        return self.get_json(f"api/maps/{self.map_id}/optical/active")
+        map_id = parse_uuid(
+            map_id, code="BAD_MAP_ID", error="map_id must be a UUID"
+        )
+        return self.get_json(f"api/maps/{map_id}/optical/active")
 
     def get_feature(self, feature_id: str) -> dict:
         return self.get_json(f"api/features/{feature_id}")
@@ -143,6 +187,27 @@ class MobileMapClient:
 
     def get_asset(self, asset_id: str) -> tuple[bytes, str | None]:
         return self.get_bytes(f"api/assets/{asset_id}", accept="image/png")
+
+
+def _parse_layer_ids(layers: str | None) -> list[str] | None:
+    """None means 'all layers' (query omitted). A list is forwarded as-is."""
+    if layers is None or layers.strip() == "":
+        return None
+    ids = [part.strip() for part in layers.split(",") if part.strip()]
+    if not ids:
+        return None
+    for layer_id in ids:
+        if not _UUID_RE.fullmatch(layer_id):
+            raise MobileMapError(
+                400,
+                body={
+                    "detail": {
+                        "code": "BAD_LAYER_ID",
+                        "error": "layers must be a comma-separated list of UUIDs",
+                    }
+                },
+            )
+    return ids
 
 
 def line_tile_templates(

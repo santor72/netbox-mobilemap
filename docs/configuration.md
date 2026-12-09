@@ -35,6 +35,7 @@ PLUGINS_CONFIG = {
         'api_url': 'https://mobilemap.internal.example',
         # Браузер → versioned WebP тайлы линий (без Basic).
         'tiles_url': 'https://mobilemap.public.example',
+        # Карта по умолчанию, если пользователь ещё не выбирал. Пусто — первая из списка mobilemap.
         'map_id': '00000000-0000-0000-0000-000000000000',
         'username': 'netbox-plugin',
         'password': 'CHANGE_ME',

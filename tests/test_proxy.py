@@ -18,12 +18,14 @@ API = "https://mobilemap.example.test"
 MAP_ID = "11111111-1111-1111-1111-111111111111"
 
 
+LAYER_ID = "22222222-2222-2222-2222-222222222222"
+
+
 def make_client(**kwargs) -> MobileMapClient:
     defaults = {
         "api_url": API,
         "username": "mapuser",
         "password": "secret",
-        "map_id": MAP_ID,
         "verify_ssl": True,
     }
     defaults.update(kwargs)
@@ -55,7 +57,7 @@ def test_allowed_config_strips_yandex_key_and_uses_basic():
 
 
 @responses.activate
-def test_features_uses_settings_map_id_not_caller_id():
+def test_features_forwards_map_id_bbox_zoom_and_layers():
     responses.add(
         responses.GET,
         f"{API}/api/maps/{MAP_ID}/features",
@@ -63,18 +65,75 @@ def test_features_uses_settings_map_id_not_caller_id():
         status=200,
     )
     client = make_client()
-    client.get_features("30,50,31,51", 14)
+    client.get_features(MAP_ID, "30,50,31,51", 14, layers=LAYER_ID)
     assert len(responses.calls) == 1
     url = responses.calls[0].request.url
-    assert MAP_ID in url
+    assert f"/api/maps/{MAP_ID}/features" in url
     assert "bbox=30%2C50%2C31%2C51" in url or "bbox=30,50,31,51" in url
     assert "zoom=14" in url
-    assert "99999999" not in url
+    assert f"layers={LAYER_ID}" in url
 
 
 @responses.activate
+def test_features_omits_layers_when_unset():
+    responses.add(
+        responses.GET,
+        f"{API}/api/maps/{MAP_ID}/features",
+        json={"type": "FeatureCollection", "features": [], "truncated": False, "thinned": False},
+        status=200,
+    )
+    make_client().get_features(MAP_ID, "30,50,31,51", 14)
+    assert "layers=" not in responses.calls[0].request.url
+
+
 @responses.activate
-def test_active_equipment_uses_settings_map_id_and_basic():
+def test_list_maps_and_layers():
+    responses.add(
+        responses.GET,
+        f"{API}/api/maps",
+        json={"rows": [{"id": MAP_ID, "name": "Чехов"}]},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{API}/api/maps/{MAP_ID}/layers",
+        json={"rows": [{"id": LAYER_ID, "name": "Муфты", "position": 1, "count": 3, "version": 1}]},
+        status=200,
+    )
+    client = make_client()
+    maps = client.list_maps()
+    layers = client.list_layers(MAP_ID)
+    assert maps["rows"][0]["name"] == "Чехов"
+    assert layers["rows"][0]["id"] == LAYER_ID
+    assert len(responses.calls) == 2
+
+
+def test_bad_map_id_does_not_leave_the_process():
+    client = make_client()
+    with patch("netbox_mobilemap.client.requests.request") as mock_request:
+        with pytest.raises(MobileMapError) as caught:
+            client.get_features("../admin", "1,2,3,4", 10)
+        assert caught.value.status_code == 400
+        assert caught.value.body["detail"]["code"] == "BAD_MAP_ID"
+        mock_request.assert_not_called()
+        with pytest.raises(MobileMapError) as layers_caught:
+            client.list_layers("not-a-uuid")
+        assert layers_caught.value.body["detail"]["code"] == "BAD_MAP_ID"
+        mock_request.assert_not_called()
+
+
+def test_bad_layer_id_does_not_leave_the_process():
+    client = make_client()
+    with patch("netbox_mobilemap.client.requests.request") as mock_request:
+        with pytest.raises(MobileMapError) as caught:
+            client.get_features(MAP_ID, "1,2,3,4", 10, layers="nope")
+        assert caught.value.status_code == 400
+        assert caught.value.body["detail"]["code"] == "BAD_LAYER_ID"
+        mock_request.assert_not_called()
+
+
+@responses.activate
+def test_active_equipment_uses_given_map_id_and_basic():
     responses.add(
         responses.GET,
         f"{API}/api/maps/{MAP_ID}/optical/active",
@@ -88,7 +147,7 @@ def test_active_equipment_uses_settings_map_id_and_basic():
         status=200,
     )
     client = make_client()
-    data = client.get_active_equipment()
+    data = client.get_active_equipment(MAP_ID)
     assert data["meta"]["ready"] is False
     assert len(responses.calls) == 1
     url = responses.calls[0].request.url
@@ -147,7 +206,7 @@ def test_line_tile_templates_absolute_on_tiles_url():
 
 
 @patch("netbox_mobilemap.client.requests.request")
-def test_browser_map_id_query_cannot_override_settings(mock_request: MagicMock):
+def test_features_path_is_the_uuid_passed_by_the_caller(mock_request: MagicMock):
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.json.return_value = {
@@ -159,10 +218,8 @@ def test_browser_map_id_query_cannot_override_settings(mock_request: MagicMock):
     mock_response.headers = {"Content-Type": "application/json"}
     mock_request.return_value = mock_response
 
-    client = make_client(map_id=MAP_ID)
-    # Even if a caller tried to pass another map via params, get_features
-    # always builds the path from self.map_id.
-    client.get_features("1,2,3,4", 10)
-    args, kwargs = mock_request.call_args
-    assert MAP_ID in args[1]
-    assert "evil-map" not in args[1]
+    other = "33333333-3333-3333-3333-333333333333"
+    make_client().get_features(other, "1,2,3,4", 10)
+    args, _kwargs = mock_request.call_args
+    assert other in args[1]
+    assert MAP_ID not in args[1]

@@ -1,8 +1,28 @@
 import "./styles.css";
 
-import { api, ApiError, readPageConfig, type FeatureDetail } from "./api";
+import {
+  api,
+  ApiError,
+  readPageConfig,
+  type AppConfig,
+  type Bounds,
+  type FeatureDetail,
+  type LayerRow,
+  type MapRow,
+  type TileTemplates,
+} from "./api";
 import { createMap, type MapController } from "./map";
 import { createSchemePanel } from "./schemePanel";
+import {
+  loadLayerIds,
+  loadLineTiles,
+  loadMapId,
+  loadViewport,
+  saveLayerIds,
+  saveLineTiles,
+  saveMapId,
+  type StoredLineTiles,
+} from "./storage";
 import { escape } from "@optical-scheme";
 import type { FiberTrace } from "@optical-scheme";
 
@@ -54,16 +74,25 @@ function showCard(
   });
 }
 
+function polesLayerNames(config: AppConfig): Set<string> {
+  const names = config.line_tile_poles_layer_names ?? [];
+  return new Set(names.map((name) => name.trim()).filter(Boolean));
+}
+
+function defaultSelectedLayerIds(config: AppConfig, rows: LayerRow[]): Set<string> {
+  const off = polesLayerNames(config);
+  return new Set(rows.filter((row) => !off.has(row.name)).map((row) => row.id));
+}
+
 async function boot(): Promise<void> {
   const page = readPageConfig();
   const statusEl = $("nmm-status");
   const thinnedEl = $("nmm-thinned");
-  const polesToggle = document.getElementById(
-    "nmm-poles-toggle",
-  ) as HTMLInputElement | null;
-  const equipmentToggle = document.getElementById(
-    "nmm-equipment-toggle",
-  ) as HTMLInputElement | null;
+  const mapSelectWrap = $("nmm-map-select-wrap");
+  const mapSelect = $("nmm-map-select") as HTMLSelectElement;
+  const equipmentLayerEl = $("nmm-equipment-layer");
+  const lineTilesEl = $("nmm-line-tiles");
+  const layersListEl = $("nmm-layers-list");
   const side = $("nmm-side");
   const cardEl = $("nmm-card");
   const schemeEl = $("nmm-scheme");
@@ -78,7 +107,7 @@ async function boot(): Promise<void> {
     return;
   }
 
-  let config;
+  let config: AppConfig;
   try {
     config = await api.getConfig();
   } catch (err) {
@@ -91,8 +120,51 @@ async function boot(): Promise<void> {
     return;
   }
 
+  let maps: MapRow[];
+  try {
+    maps = (await api.listMaps()).rows ?? [];
+  } catch (err) {
+    statusEl.textContent =
+      err instanceof ApiError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : "Не удалось получить список карт";
+    return;
+  }
+  if (!maps.length) {
+    statusEl.textContent = "Нет доступных карт";
+    return;
+  }
+
+  const savedMapId = loadMapId();
+  const preferred = page.map_id && maps.some((row) => row.id === page.map_id)
+    ? page.map_id
+    : maps[0].id;
+  const initial =
+    savedMapId && maps.some((row) => row.id === savedMapId) ? savedMapId : preferred;
+
+  if (maps.length > 1) {
+    mapSelectWrap.classList.remove("hidden");
+    mapSelect.innerHTML = "";
+    for (const row of maps) {
+      const option = document.createElement("option");
+      option.value = row.id;
+      option.textContent = row.name;
+      if (row.id === initial) option.selected = true;
+      mapSelect.append(option);
+    }
+  }
+
   let map: MapController | null = null;
   let activeFeatureId: string | null = null;
+  let currentMapId: string | null = null;
+  let layers: LayerRow[] = [];
+  let selectedLayerIds = new Set<string>();
+  let lineTilePrefs: StoredLineTiles = { network: true, poles: false };
+  let lineTileVersionReady = false;
+  let equipmentLayer = false;
+  let selectGeneration = 0;
 
   const schemePanel = createSchemePanel(
     { side, schemeEl, traceEl },
@@ -113,6 +185,164 @@ async function boot(): Promise<void> {
     if (schemeEl.classList.contains("hidden")) {
       side.classList.add("hidden");
     }
+  };
+
+  const closeInspectors = () => {
+    closeCard();
+    schemePanel.close();
+  };
+
+  const layerParam = (): string[] | null =>
+    selectedLayerIds.size === layers.length ? null : [...selectedLayerIds];
+
+  const lockGisLayers = (locked: boolean) => {
+    for (const input of layersListEl.querySelectorAll<HTMLInputElement>("input")) {
+      input.disabled = locked;
+    }
+    for (const input of lineTilesEl.querySelectorAll<HTMLInputElement>("input")) {
+      input.disabled = locked;
+    }
+  };
+
+  const renderLayers = () => {
+    layersListEl.innerHTML = "";
+    for (const layer of layers) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = layer.id;
+      input.checked = selectedLayerIds.has(layer.id);
+      input.addEventListener("change", () => {
+        if (input.checked) selectedLayerIds.add(layer.id);
+        else selectedLayerIds.delete(layer.id);
+        if (currentMapId) saveLayerIds(currentMapId, [...selectedLayerIds]);
+        map?.setLayerFilter(layerParam());
+      });
+      label.append(input, document.createTextNode(` ${layer.name}`));
+      layersListEl.append(label);
+    }
+    lockGisLayers(equipmentLayer);
+  };
+
+  const renderLineTiles = () => {
+    lineTilesEl.innerHTML = "";
+    if (config.line_render === "vector") {
+      lineTilesEl.classList.add("hidden");
+      return;
+    }
+    lineTilesEl.classList.remove("hidden");
+    const items: { key: keyof StoredLineTiles; label: string }[] = [
+      { key: "network", label: "Сеть (линии)" },
+      { key: "poles", label: "Линии столбов" },
+    ];
+    for (const item of items) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = lineTilePrefs[item.key];
+      input.addEventListener("change", () => {
+        lineTilePrefs = { ...lineTilePrefs, [item.key]: input.checked };
+        if (currentMapId) saveLineTiles(currentMapId, lineTilePrefs);
+        map?.setLineTiles(lineTilePrefs);
+      });
+      label.append(input, document.createTextNode(` ${item.label}`));
+      lineTilesEl.append(label);
+    }
+    if (!lineTileVersionReady) {
+      const hint = document.createElement("p");
+      hint.className = "nmm-line-tiles-hint";
+      hint.textContent = "Тайлы ещё не сгенерированы (--tiles-only)";
+      lineTilesEl.append(hint);
+    }
+    lockGisLayers(equipmentLayer);
+  };
+
+  const renderEquipmentToggle = () => {
+    equipmentLayerEl.innerHTML = "";
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = equipmentLayer;
+    input.addEventListener("change", () => {
+      equipmentLayer = input.checked;
+      lockGisLayers(equipmentLayer);
+      if (equipmentLayer) {
+        closeInspectors();
+        thinnedEl.classList.add("hidden");
+      }
+      void map?.setEquipmentVisible(equipmentLayer);
+    });
+    label.append(input, document.createTextNode(" Оборудование"));
+    equipmentLayerEl.append(label);
+  };
+
+  const selectMap = async (mapId: string) => {
+    const generation = ++selectGeneration;
+    currentMapId = mapId;
+    saveMapId(mapId);
+    closeInspectors();
+
+    const { rows } = await api.listLayers(mapId);
+    if (generation !== selectGeneration) return;
+    layers = rows ?? [];
+    const saved = loadLayerIds(mapId);
+    if (saved) {
+      const known = new Set(layers.map((row) => row.id));
+      const picked = saved.filter((id) => known.has(id));
+      selectedLayerIds =
+        picked.length === 0 && saved.length > 0
+          ? defaultSelectedLayerIds(config, layers)
+          : new Set(picked);
+    } else {
+      selectedLayerIds = defaultSelectedLayerIds(config, layers);
+    }
+    lineTilePrefs = loadLineTiles(mapId);
+    renderLayers();
+
+    let templates: TileTemplates | null = null;
+    lineTileVersionReady = false;
+    if (config.line_render !== "vector") {
+      try {
+        const tiles = await api.getTiles(mapId);
+        if (generation !== selectGeneration) return;
+        templates = tiles.tile_templates;
+        lineTileVersionReady = Boolean(templates);
+      } catch {
+        if (generation !== selectGeneration) return;
+        templates = null;
+        lineTileVersionReady = false;
+      }
+    }
+    if (generation !== selectGeneration) return;
+    renderLineTiles();
+
+    let bounds: Bounds | null = null;
+    const viewport = loadViewport(mapId, page.map_id);
+    if (!viewport) {
+      try {
+        bounds = await api.getBounds(mapId);
+        if (generation !== selectGeneration) return;
+      } catch (err) {
+        if (generation !== selectGeneration) return;
+        if (err instanceof ApiError && err.code === "MAP_EMPTY") {
+          statusEl.textContent = "Карта пуста";
+        } else {
+          statusEl.textContent =
+            err instanceof Error ? err.message : "Не удалось получить границы карты";
+        }
+      }
+    }
+
+    if (generation !== selectGeneration) return;
+    await map?.applyContext({
+      mapId,
+      templates,
+      networkVisible: lineTilePrefs.network,
+      polesVisible: lineTilePrefs.poles,
+      layerIds: layerParam(),
+      viewport,
+      bounds,
+    });
   };
 
   map = await createMap({
@@ -148,19 +378,20 @@ async function boot(): Promise<void> {
     },
   });
 
-  polesToggle?.addEventListener("change", () => {
-    map?.setPolesVisible(Boolean(polesToggle.checked));
+  renderEquipmentToggle();
+  mapSelect.addEventListener("change", () => {
+    void selectMap(mapSelect.value).catch((err) => {
+      statusEl.textContent =
+        err instanceof Error ? err.message : "Не удалось открыть карту";
+    });
   });
 
-  equipmentToggle?.addEventListener("change", () => {
-    const on = Boolean(equipmentToggle.checked);
-    if (polesToggle) polesToggle.disabled = on;
-    if (on) {
-      closeCard();
-      thinnedEl.classList.add("hidden");
-    }
-    void map?.setEquipmentVisible(on);
-  });
+  try {
+    await selectMap(initial);
+  } catch (err) {
+    statusEl.textContent =
+      err instanceof Error ? err.message : "Не удалось открыть карту";
+  }
 }
 
 if (document.readyState === "loading") {

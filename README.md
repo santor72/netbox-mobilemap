@@ -12,8 +12,9 @@
 
 ## Возможности
 
+- список карт mobilemap и панель слоёв, как на полевой карте: оборудование, тайлы линий, GIS-слои
 - подложка Яндекс Карт 2.1 и растровые тайлы линий (`network` / `poles`) с `tiles_url`
-- точки текущего окна через прокси `/features` с теми же порогами zoom, что у mobilemap
+- точки текущего окна через прокси `/features` с теми же порогами zoom и фильтром слоёв, что у mobilemap
 - карточка точки; схема коммутации для узлов с `optical: true`
 - трассировка волокна и отрисовка пути на карте
 
@@ -48,6 +49,7 @@ PLUGINS_CONFIG = {
     'netbox_mobilemap': {
         'api_url': 'https://mobilemap.internal.example',   # Django → API (Basic)
         'tiles_url': 'https://mobilemap.public.example',   # браузер → WebP тайлы
+        # Карта по умолчанию. Пусто — первая из GET /api/maps.
         'map_id': '00000000-0000-0000-0000-000000000000',
         'username': 'netbox-plugin',
         'password': 'CHANGE_ME',
