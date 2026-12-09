@@ -11,6 +11,7 @@ from netbox_mobilemap.client import (
     MobileMapClient,
     MobileMapError,
     line_tile_templates,
+    parse_uuid,
 )
 
 
@@ -106,6 +107,10 @@ def test_list_maps_and_layers():
     assert maps["rows"][0]["name"] == "Чехов"
     assert layers["rows"][0]["id"] == LAYER_ID
     assert len(responses.calls) == 2
+
+
+def test_parse_uuid_accepts_canonical_id():
+    assert parse_uuid(MAP_ID, code="BAD_MAP_ID", error="x") == MAP_ID
 
 
 def test_bad_map_id_does_not_leave_the_process():

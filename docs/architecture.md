@@ -48,7 +48,7 @@
 - шаблон URL как [lineTileTemplate](../../../mobilemap/frontend/src/map/yandex21.ts): `/api/maps/{mapId}/tiles/lines/{layer}/{version}/%z/%x/%y.webp`, при `devicePixelRatio >= 1.5` суффикс `@2x`;
 - «Сеть (линии)» включена, «Линии столбов» выключены, пока пользователь их не включит. Оба состояния помнятся отдельно для каждой карты.
 
-Список карт — [GET /api/maps](../../../mobilemap/backend/app/api/routes.py). Если карт больше одной, в тулбаре селект. Выбор и набор слоёв пишутся в `localStorage` этой страницы. `map_id` из настроек используется только когда сохранённого выбора нет.
+Список карт — [GET /api/maps](../../../mobilemap/backend/app/api/routes.py). Если карт больше одной, в тулбаре селект. Выбор и набор слоёв пишутся в `localStorage` этой страницы. `map_id` из настроек — стартовая карта (приоритетнее сохранённого выбора); если `/maps` недоступен, плагин открывает только её.
 
 Панель «Слои» повторяет полевую карту: чекбокс «Оборудование», тайлы линий, затем GIS-слои из [GET /api/maps/{map_id}/layers](../../../mobilemap/backend/app/api/routes.py). По умолчанию выключены слои, чьи имена есть в `line_tile_poles_layer_names`. Пока включено «Оборудование», остальные чекбоксы заблокированы и тайлы линий скрыты.
 
@@ -132,7 +132,7 @@
 | PNG значка | [GET /api/assets/{asset_id}](../../../mobilemap/backend/app/api/routes.py) |
 | WebP линий, без Basic, браузер ходит сам | [GET /api/maps/{map_id}/tiles/lines/...](../../../mobilemap/backend/app/api/routes.py) |
 
-`map_id` в прокси берётся из query браузера и должен быть UUID. Иной идентификатор отклоняется до запроса в mobilemap. Настройка `map_id` этот query не подменяет.
+`map_id` в прокси берётся из query браузера (UUID). Если query пуст — подставляется `map_id` из `PLUGINS_CONFIG`. Иной идентификатор отклоняется до запроса в mobilemap.
 
 ## Вне этой версии
 

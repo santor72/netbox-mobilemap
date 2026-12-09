@@ -28,14 +28,28 @@ def _client_from_settings() -> MobileMapClient:
     )
 
 
+def _settings_map_id() -> str:
+    return str(get_plugin_settings().get("map_id") or "").strip()
+
+
 def _map_id_or_error(request: HttpRequest) -> tuple[str | None, HttpResponse | None]:
+    """Prefer query map_id; if absent, use PLUGINS_CONFIG map_id."""
+    raw = (request.GET.get("map_id") or "").strip()
+    if not raw:
+        raw = _settings_map_id()
+    if not raw:
+        return None, JsonResponse(
+            {
+                "detail": {
+                    "code": "BAD_MAP_ID",
+                    "error": "map_id is required (query or PLUGINS_CONFIG)",
+                }
+            },
+            status=400,
+        )
     try:
         return (
-            parse_uuid(
-                request.GET.get("map_id") or "",
-                code="BAD_MAP_ID",
-                error="map_id must be a UUID",
-            ),
+            parse_uuid(raw, code="BAD_MAP_ID", error="map_id must be a UUID"),
             None,
         )
     except MobileMapError as exc:

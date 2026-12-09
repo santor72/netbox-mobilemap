@@ -32,6 +32,10 @@ function $(id: string): HTMLElement {
   return el;
 }
 
+function $optional(id: string): HTMLElement | null {
+  return document.getElementById(id);
+}
+
 function showCard(
   cardEl: HTMLElement,
   sideEl: HTMLElement,
@@ -88,8 +92,8 @@ async function boot(): Promise<void> {
   const page = readPageConfig();
   const statusEl = $("nmm-status");
   const thinnedEl = $("nmm-thinned");
-  const mapSelectWrap = $("nmm-map-select-wrap");
-  const mapSelect = $("nmm-map-select") as HTMLSelectElement;
+  const mapSelectWrap = $optional("nmm-map-select-wrap");
+  const mapSelect = $optional("nmm-map-select") as HTMLSelectElement | null;
   const equipmentLayerEl = $("nmm-equipment-layer");
   const lineTilesEl = $("nmm-line-tiles");
   const layersListEl = $("nmm-layers-list");
@@ -120,31 +124,44 @@ async function boot(): Promise<void> {
     return;
   }
 
-  let maps: MapRow[];
+  let maps: MapRow[] = [];
+  let mapsError: string | null = null;
   try {
     maps = (await api.listMaps()).rows ?? [];
   } catch (err) {
-    statusEl.textContent =
+    mapsError =
       err instanceof ApiError
         ? err.message
         : err instanceof Error
           ? err.message
           : "Не удалось получить список карт";
-    return;
+  }
+  if (!maps.length && page.map_id) {
+    // Settings map_id remains usable when /maps is down or empty.
+    maps = [{ id: page.map_id, name: page.map_id }];
   }
   if (!maps.length) {
-    statusEl.textContent = "Нет доступных карт";
+    statusEl.textContent = mapsError || "Нет доступных карт";
     return;
+  }
+  if (mapsError) {
+    statusEl.textContent = mapsError;
   }
 
   const savedMapId = loadMapId();
-  const preferred = page.map_id && maps.some((row) => row.id === page.map_id)
-    ? page.map_id
-    : maps[0].id;
+  // Configured map_id wins over a stale localStorage pick when present in the list.
+  const preferred =
+    page.map_id && maps.some((row) => row.id === page.map_id)
+      ? page.map_id
+      : maps[0].id;
   const initial =
-    savedMapId && maps.some((row) => row.id === savedMapId) ? savedMapId : preferred;
+    page.map_id && maps.some((row) => row.id === page.map_id)
+      ? page.map_id
+      : savedMapId && maps.some((row) => row.id === savedMapId)
+        ? savedMapId
+        : preferred;
 
-  if (maps.length > 1) {
+  if (maps.length > 1 && mapSelectWrap && mapSelect) {
     mapSelectWrap.classList.remove("hidden");
     mapSelect.innerHTML = "";
     for (const row of maps) {
@@ -379,7 +396,7 @@ async function boot(): Promise<void> {
   });
 
   renderEquipmentToggle();
-  mapSelect.addEventListener("change", () => {
+  mapSelect?.addEventListener("change", () => {
     void selectMap(mapSelect.value).catch((err) => {
       statusEl.textContent =
         err instanceof Error ? err.message : "Не удалось открыть карту";

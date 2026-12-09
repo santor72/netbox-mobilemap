@@ -4,7 +4,7 @@
 {% block title %}Оптическая карта{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="{% static 'netbox_mobilemap/css/map.css' %}">
+<link rel="stylesheet" href="{% static 'netbox_mobilemap/css/map.css' %}?v=0.1.1">
 {% endblock %}
 
 {% block content %}
@@ -38,5 +38,5 @@
 {% endblock %}
 
 {% block javascript %}
-<script src="{% static 'netbox_mobilemap/js/map.js' %}" defer></script>
+<script src="{% static 'netbox_mobilemap/js/map.js' %}?v=0.1.1" defer></script>
 {% endblock %}
